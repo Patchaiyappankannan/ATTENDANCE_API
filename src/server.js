@@ -7,7 +7,8 @@ const { uploadDir } = require('./utils/upload');
 const app = express();
 // Set TRUST_PROXY=true ONLY when running behind nginx / load balancer that sets X-Forwarded-For
 app.set('trust proxy', process.env.TRUST_PROXY === 'true');
-app.use(cors({ origin: process.env.CLIENT_URL || '*' }));
+const clientOrigin = process.env.CLIENT_URL ? new URL(process.env.CLIENT_URL).origin : '*';
+app.use(cors({ origin: clientOrigin }));
 app.use(express.json());
 app.use('/uploads', express.static(uploadDir));
 
