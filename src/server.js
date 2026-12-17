@@ -1,0 +1,33 @@
+require('dotenv').config();
+const express = require('express');
+const cors = require('cors');
+const cron = require('./jobs/cron');
+const { uploadDir } = require('./utils/upload');
+
+const app = express();
+// Set TRUST_PROXY=true ONLY when running behind nginx / load balancer that sets X-Forwarded-For
+app.set('trust proxy', process.env.TRUST_PROXY === 'true');
+app.use(cors({ origin: process.env.CLIENT_URL || '*' }));
+app.use(express.json());
+app.use('/uploads', express.static(uploadDir));
+
+app.get('/api/health', (_req, res) => res.json({ ok: true }));
+app.use('/api/company', require('./routes/company'));
+app.use('/api/auth', require('./routes/auth'));
+app.use('/api/attendance', require('./routes/attendance'));
+app.use('/api/holidays', require('./routes/holidays'));
+app.use('/api/leave', require('./routes/leave'));
+app.use('/api/permission', require('./routes/permission'));
+app.use('/api/employees', require('./routes/employees'));
+app.use('/api/reports', require('./routes/reports'));
+
+app.use((err, _req, res, _next) => {
+  console.error(err);
+  res.status(err.status || 500).json({ message: err.message || 'Server error' });
+});
+
+const port = process.env.PORT || 5000;
+app.listen(port, () => {
+  console.log(`API running on http://localhost:${port}`);
+  cron.start();
+});
