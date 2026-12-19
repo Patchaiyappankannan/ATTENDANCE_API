@@ -39,6 +39,30 @@ router.get('/', requireRole('HR', 'ADMIN', 'MANAGER'), wrap(async (_req, res) =>
      FROM dbo.Employees e LEFT JOIN dbo.Employees m ON m.Id=e.ManagerId ORDER BY e.Name`));
 }));
 
+router.get('/export', requireRole('HR', 'ADMIN', 'MANAGER'), wrap(async (_req, res) => {
+  const employees = await query(
+    `SELECT e.EmpCode, e.Name, e.Email, e.Role, e.Department, e.Designation, m.Name ManagerName, e.Phone,
+       CONVERT(varchar(10),e.JoinDate,23) JoinDate, e.IsActive
+     FROM dbo.Employees e LEFT JOIN dbo.Employees m ON m.Id=e.ManagerId ORDER BY e.Name`);
+  const wb = new ExcelJS.Workbook();
+  const ws = wb.addWorksheet('Employees');
+  ws.columns = [
+    { header: 'Code', key: 'EmpCode', width: 16 }, { header: 'Name', key: 'Name', width: 24 },
+    { header: 'Email', key: 'Email', width: 30 }, { header: 'Role', key: 'Role', width: 14 },
+    { header: 'Department', key: 'Department', width: 22 }, { header: 'Designation', key: 'Designation', width: 24 },
+    { header: 'Manager', key: 'ManagerName', width: 24 }, { header: 'Phone', key: 'Phone', width: 18 },
+    { header: 'Join Date', key: 'JoinDate', width: 14 }, { header: 'Active', key: 'IsActive', width: 10 },
+  ];
+  ws.addRows(employees.map((e) => ({ ...e, Role: e.Role === 'ADMIN' ? 'CEO / MD' : e.Role, IsActive: e.IsActive ? 'Yes' : 'No' })));
+  ws.getRow(1).font = { bold: true };
+  ws.views = [{ state: 'frozen', ySplit: 1 }];
+
+  res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  res.setHeader('Content-Disposition', 'attachment; filename=employees.xlsx');
+  await wb.xlsx.write(res);
+  res.end();
+}));
+
 router.post('/', requireRole('HR', 'ADMIN'), wrap(async (req, res) => {
   try {
     const c = await getCompany();
