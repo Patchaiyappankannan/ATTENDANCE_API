@@ -30,11 +30,15 @@ router.get('/today', wrap(async (req, res) => {
   const [holiday] = await query('SELECT Name FROM dbo.Holidays WHERE HolidayDate=@d', { d: today });
   const upcoming = await query(
     `SELECT TOP 3 CONVERT(varchar(10),HolidayDate,23) date, Name name FROM dbo.Holidays WHERE HolidayDate>@d ORDER BY HolidayDate`, { d: today });
+  const breakRecords = record
+    ? await query('SELECT Id, StartedAt, EndedAt FROM dbo.AttendanceBreaks WHERE AttendanceId=@id ORDER BY StartedAt', { id: record.Id })
+    : [];
   res.json({
     record: record || null,
     info: {
       workStart: s.WORK_START, workEnd: s.WORK_END, graceEnd: s.GRACE_END, graceAllowed: Number(s.GRACE_PER_MONTH),
-      graceUsed: await graceUsed(req.user.id, today), breaks: await getBreaks(),
+      graceUsed: await graceUsed(req.user.id, today), breaks: await getBreaks(), breakRecords,
+      activeBreak: breakRecords.find((b) => !b.EndedAt) || null,
       holiday: holiday ? holiday.Name : null, upcomingHolidays: upcoming,
       officeNetwork: officeNetworkStatus(req, s), wfhLocationRequired: s.WFH_LOCATION_REQUIRED === '1',
     },
@@ -58,7 +62,25 @@ router.post('/checkin', wrap(async (req, res) => {
   if (leave) return res.status(400).json({ message: 'You are on approved leave today' });
 
   const [existing] = await query(`${SEL} WHERE EmployeeId=@id AND WorkDate=@d`, { id: req.user.id, d: today });
-  if (existing && existing.CheckIn) return res.status(400).json({ message: 'Already checked in today' });
+  if (existing && existing.CheckIn) {
+    const [activeBreak] = await query(
+      'SELECT Id FROM dbo.AttendanceBreaks WHERE AttendanceId=@id AND EndedAt IS NULL', { id: existing.Id });
+    if (activeBreak) {
+      await query('UPDATE dbo.AttendanceBreaks SET EndedAt=@at WHERE Id=@id', { id: activeBreak.Id, at: now.toDate() });
+    } else if (existing.CheckOut) {
+      await query(
+        'INSERT INTO dbo.AttendanceBreaks (AttendanceId, StartedAt, EndedAt) VALUES (@id, @start, @end)',
+        { id: existing.Id, start: existing.CheckOut, end: now.toDate() });
+    } else {
+      return res.status(400).json({ message: 'Already checked in today' });
+    }
+    const actualBreaks = await query(
+      'SELECT StartedAt, EndedAt FROM dbo.AttendanceBreaks WHERE AttendanceId=@id AND EndedAt IS NOT NULL', { id: existing.Id });
+    const hours = Math.round((netMinutes(existing.CheckIn, now, await getBreaks(), actualBreaks) / 60) * 100) / 100;
+    await query('UPDATE dbo.Attendance SET CheckOut=NULL, WorkHours=@h WHERE Id=@id', { h: hours, id: existing.Id });
+    const [updated] = await query(`${SEL} WHERE Id=@id`, { id: existing.Id });
+    return res.json({ ...updated, breakEnded: true });
+  }
 
   if (mode === 'OFFICE') {
     const st = officeNetworkStatus(req, s);
@@ -94,11 +116,18 @@ router.post('/checkout', wrap(async (req, res) => {
   const [row] = await query(`${SEL} WHERE EmployeeId=@id AND WorkDate=@d`, { id: req.user.id, d: today });
   if (!row || !row.CheckIn) return res.status(400).json({ message: 'You have not checked in today' });
   if (row.CheckOut) return res.status(400).json({ message: 'Already checked out' });
+  const [activeBreak] = await query('SELECT Id FROM dbo.AttendanceBreaks WHERE AttendanceId=@id AND EndedAt IS NULL', { id: row.Id });
+  if (activeBreak) return res.status(400).json({ message: 'You are already checked out' });
   const out = dayjs();
-  const hours = Math.round((netMinutes(row.CheckIn, out, await getBreaks()) / 60) * 100) / 100;
+  const breaks = await getBreaks();
+  const actualBreaks = await query('SELECT StartedAt, EndedAt FROM dbo.AttendanceBreaks WHERE AttendanceId=@id AND EndedAt IS NOT NULL', { id: row.Id });
+  const hours = Math.round((netMinutes(row.CheckIn, out, breaks, actualBreaks) / 60) * 100) / 100;
+  const [started] = await query(
+    'INSERT INTO dbo.AttendanceBreaks (AttendanceId, StartedAt) OUTPUT INSERTED.Id, INSERTED.StartedAt, INSERTED.EndedAt VALUES (@id, @at)',
+    { id: row.Id, at: out.toDate() });
   await query('UPDATE dbo.Attendance SET CheckOut=@co, WorkHours=@h WHERE Id=@id', { co: out.toDate(), h: hours, id: row.Id });
   const [updated] = await query(`${SEL} WHERE Id=@id`, { id: row.Id });
-  res.json(updated);
+  res.json({ ...updated, breakStarted: true, break: started });
 }));
 
 router.get('/my', wrap(async (req, res) => {

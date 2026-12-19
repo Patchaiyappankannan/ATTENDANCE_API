@@ -35,16 +35,32 @@ const clearSettingsCache = () => { sCache = null; bCache = null; };
 
 const timeToMin = (t) => { const [h, m] = String(t).split(':').map(Number); return h * 60 + (m || 0); };
 
-// Net working minutes = (out - in) minus overlap with each break window
-function netMinutes(checkIn, checkOut, breaks) {
+// Net working minutes exclude scheduled breaks and actual break intervals.
+function netMinutes(checkIn, checkOut, breaks, actualBreaks = []) {
   const ci = dayjs(checkIn), co = dayjs(checkOut);
-  let total = co.diff(ci, 'minute');
+  const intervals = [];
   const day = ci.startOf('day');
   for (const b of breaks) {
-    const bs = day.add(timeToMin(b.StartTime), 'minute').valueOf();
-    const be = day.add(timeToMin(b.EndTime), 'minute').valueOf();
-    const overlap = Math.min(co.valueOf(), be) - Math.max(ci.valueOf(), bs);
-    if (overlap > 0) total -= Math.round(overlap / 60000);
+    intervals.push([
+      day.add(timeToMin(b.StartTime), 'minute').valueOf(),
+      day.add(timeToMin(b.EndTime), 'minute').valueOf(),
+    ]);
+  }
+  for (const b of actualBreaks) intervals.push([dayjs(b.StartedAt).valueOf(), dayjs(b.EndedAt).valueOf()]);
+
+  intervals.sort((a, b) => a[0] - b[0]);
+  let total = co.diff(ci, 'minute'), mergedEnd = null;
+  for (const [start, end] of intervals) {
+    const clippedStart = Math.max(start, ci.valueOf());
+    const clippedEnd = Math.min(end, co.valueOf());
+    if (clippedEnd <= clippedStart) continue;
+    if (mergedEnd !== null && clippedStart <= mergedEnd) {
+      total -= Math.round((clippedEnd - mergedEnd) / 60000);
+      mergedEnd = Math.max(mergedEnd, clippedEnd);
+    } else {
+      total -= Math.round((clippedEnd - clippedStart) / 60000);
+      mergedEnd = clippedEnd;
+    }
   }
   return Math.max(0, total);
 }

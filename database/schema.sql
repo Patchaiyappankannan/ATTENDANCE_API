@@ -1,5 +1,5 @@
 -- HR Portal - SQL Server schema (fresh install)
-IF DB_ID('db88517') IS NULL CREATE DATABASE AttendanceDB;
+IF DB_ID('db88517') IS NULL CREATE DATABASE db88517;
 GO
 USE db88517;
 GO
@@ -106,6 +106,17 @@ CREATE TABLE dbo.Breaks (
   StartTime VARCHAR(5) NOT NULL,   -- HH:mm
   EndTime   VARCHAR(5) NOT NULL
 );
+
+IF OBJECT_ID('dbo.AttendanceBreaks') IS NULL
+CREATE TABLE dbo.AttendanceBreaks (
+  Id           INT IDENTITY(1,1) PRIMARY KEY,
+  AttendanceId INT NOT NULL REFERENCES dbo.Attendance(Id) ON DELETE CASCADE,
+  StartedAt    DATETIME2 NOT NULL,
+  EndedAt      DATETIME2 NULL
+);
+GO
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name='UX_AttendanceBreaks_Active' AND object_id=OBJECT_ID('dbo.AttendanceBreaks'))
+CREATE UNIQUE INDEX UX_AttendanceBreaks_Active ON dbo.AttendanceBreaks (AttendanceId) WHERE EndedAt IS NULL;
 
 IF OBJECT_ID('dbo.Holidays') IS NULL
 CREATE TABLE dbo.Holidays (
